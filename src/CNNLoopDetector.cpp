@@ -17,6 +17,9 @@
 * along with this program. If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "CNNLoopDetector.h"
+
+#if ORB_SLAM3_WITH_TENSORRT
 // Native TensorRT inference for CNN loop closure on Jetson Orin Nano.
 // ORT CUDA/TRT EPs hang during graph partitioning on Orin ARM (see
 // docs/ORIN_LEARNINGS.md); libnvinfer directly gives ~2 ms/query (FP16)
@@ -31,7 +34,6 @@
 #include <NvInfer.h>
 #include <cuda_runtime_api.h>
 
-#include "CNNLoopDetector.h"
 #include "KeyFrame.h"
 
 #include <opencv2/imgproc/imgproc.hpp>
@@ -294,3 +296,23 @@ void CNNLoopDetector::Reset()
 }
 
 } // namespace ORB_SLAM3
+
+#else
+namespace ORB_SLAM3 {
+
+struct CNNLoopDetector::Impl {};
+
+CNNLoopDetector::CNNLoopDetector(const std::string&) {}
+CNNLoopDetector::~CNNLoopDetector() = default;
+
+bool CNNLoopDetector::IsReady() const { return false; }
+void CNNLoopDetector::AddKeyFrame(KeyFrame*) {}
+void CNNLoopDetector::Reset() {}
+
+std::vector<KeyFrame*> CNNLoopDetector::DetectLoopCandidates(KeyFrame*, int, int, float)
+{
+    return {};
+}
+
+} // namespace ORB_SLAM3
+#endif
