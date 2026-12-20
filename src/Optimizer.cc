@@ -1120,6 +1120,11 @@ int Optimizer::PoseOptimization(Frame *pFrame)
 
 void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap, int& num_fixedKF, int& num_OptKF, int& num_MPs, int& num_edges)
 {
+    num_fixedKF = 0;
+    num_OptKF = 0;
+    num_MPs = 0;
+    num_edges = 0;
+
     // Local KeyFrames: First Breath Search from Current Keyframe
     list<KeyFrame*> lLocalKeyFrames;
 
@@ -1137,7 +1142,6 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
     }
 
     // Local MapPoints seen in Local KeyFrames
-    num_fixedKF = 0;
     list<MapPoint*> lLocalMapPoints;
     set<MapPoint*> sNumObsMP;
     for(list<KeyFrame*>::iterator lit=lLocalKeyFrames.begin() , lend=lLocalKeyFrames.end(); lit!=lend; lit++)
@@ -1182,6 +1186,8 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
         }
     }
     num_fixedKF = lFixedCameras.size() + num_fixedKF;
+    num_OptKF = lLocalKeyFrames.size();
+    num_MPs = lLocalMapPoints.size();
 
 
     if(num_fixedKF == 0)
@@ -1229,8 +1235,6 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
         // DEBUG LBA
         pCurrentMap->msOptKFs.insert(pKFi->mnId);
     }
-    num_OptKF = lLocalKeyFrames.size();
-
     // Set Fixed KeyFrame vertices
     for(list<KeyFrame*>::iterator lit=lFixedCameras.begin(), lend=lFixedCameras.end(); lit!=lend; lit++)
     {
@@ -2388,6 +2392,11 @@ int Optimizer::OptimizeSim3(KeyFrame *pKF1, KeyFrame *pKF2, vector<MapPoint *> &
 
 void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int& num_fixedKF, int& num_OptKF, int& num_MPs, int& num_edges, bool bLarge, bool bRecInit)
 {
+    num_fixedKF = 0;
+    num_OptKF = 0;
+    num_MPs = 0;
+    num_edges = 0;
+
     Map* pCurrentMap = pKF->GetMap();
 
     int maxOpt=10;
@@ -2509,6 +2518,10 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
 
     bool bNonFixed = (lFixedKeyFrames.size() == 0);
 
+    num_fixedKF = lFixedKeyFrames.size();
+    num_OptKF = vpOptimizableKFs.size() + lpOptVisKFs.size();
+    num_MPs = lLocalMapPoints.size();
+
     // Setup optimizer
     g2o::SparseOptimizer optimizer;
     g2o::BlockSolverX::LinearSolverType * linearSolver;
@@ -2598,6 +2611,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
     vector<EdgeInertial*> vei(N,(EdgeInertial*)NULL);
     vector<EdgeGyroRW*> vegr(N,(EdgeGyroRW*)NULL);
     vector<EdgeAccRW*> vear(N,(EdgeAccRW*)NULL);
+    int nEdges = 0;
 
     for(int i=0;i<N;i++)
     {
@@ -2648,6 +2662,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
                 rki->setDelta(sqrt(16.92));
             }
             optimizer.addEdge(vei[i]);
+            nEdges++;
 
             vegr[i] = new EdgeGyroRW();
             vegr[i]->setVertex(0,VG1);
@@ -2655,6 +2670,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
             Eigen::Matrix3d InfoG = pKFi->mpImuPreintegrated->C.block<3,3>(9,9).cast<double>().inverse();
             vegr[i]->setInformation(InfoG);
             optimizer.addEdge(vegr[i]);
+            nEdges++;
 
             vear[i] = new EdgeAccRW();
             vear[i]->setVertex(0,VA1);
@@ -2663,6 +2679,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
             vear[i]->setInformation(InfoA);           
 
             optimizer.addEdge(vear[i]);
+            nEdges++;
         }
         else
             cout << "ERROR building inertial edge" << endl;
@@ -2763,6 +2780,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
                     rk->setDelta(thHuberMono);
 
                     optimizer.addEdge(e);
+                    nEdges++;
                     vpEdgesMono.push_back(e);
                     vpEdgeKFMono.push_back(pKFi);
                     vpMapPointEdgeMono.push_back(pMP);
@@ -2794,6 +2812,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
                     rk->setDelta(thHuberStereo);
 
                     optimizer.addEdge(e);
+                    nEdges++;
                     vpEdgesStereo.push_back(e);
                     vpEdgeKFStereo.push_back(pKFi);
                     vpMapPointEdgeStereo.push_back(pMP);
@@ -2828,6 +2847,7 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
                         rk->setDelta(thHuberMono);
 
                         optimizer.addEdge(e);
+                        nEdges++;
                         vpEdgesMono.push_back(e);
                         vpEdgeKFMono.push_back(pKFi);
                         vpMapPointEdgeMono.push_back(pMP);
@@ -2836,6 +2856,8 @@ void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int&
             }
         }
     }
+
+    num_edges = nEdges;
 
     //cout << "Total map points: " << lLocalMapPoints.size() << endl;
     for(map<int,int>::iterator mit=mVisEdges.begin(), mend=mVisEdges.end(); mit!=mend; mit++)
