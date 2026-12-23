@@ -14,6 +14,7 @@
 #   CPU_ORB=1        run the reference CPU feature extractor instead of the GPU one
 #   PIPELINE_FE=1    overlap feature extraction with tracking (faster, real-time)
 #   BUILD=1          compile from source, ignoring the prebuilt binary
+#   TENSORRT=OFF     disable TensorRT in a source build (default ON)
 #   EUROC_DIR=path   where sequences live / are downloaded to  (default ~/datasets)
 #   JOBS=n           compile jobs for the build                 (default 2)
 #
@@ -26,6 +27,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SEQ="${1:-MH01}"
 DATA="${EUROC_DIR:-$HOME/datasets}"
 BIN="$ROOT/Examples/Stereo-Inertial/stereo_inertial_euroc"
+TENSORRT="${TENSORRT:-ON}"
+
+case "$TENSORRT" in
+  ON|OFF) ;;
+  *) echo "TENSORRT must be ON or OFF (got '$TENSORRT')" >&2; exit 1 ;;
+esac
 
 case "$SEQ" in
   MH01) NAMES="MH_01_easy MH_01 MH01";           BUNDLE=machine_hall ;;
@@ -75,7 +82,7 @@ if [ ! -x "$BIN" ] && [ -z "${BUILD:-}" ] && [ -x "$PRE/bin/stereo_inertial_euro
 fi
 
 # --------------------------------------------------------------------- build
-if [ ! -x "$BIN" ]; then
+if [ ! -x "$BIN" ] || [ -n "${BUILD:-}" ]; then
   say "Building -- first time only, about 45 minutes on an Orin Nano"
   # Non-interactive shells do not read ~/.bashrc, so a user-space Eigen/Pangolin
   # under ~/local is invisible to find_package unless we say so explicitly.
@@ -83,13 +90,38 @@ if [ ! -x "$BIN" ]; then
     export CMAKE_PREFIX_PATH="$HOME/local${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
     export CPLUS_INCLUDE_PATH="$HOME/local/include/eigen3:$HOME/local/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
   fi
+  BUILD_ROOT="${BUILD_DIR:-$ROOT/.build}"
+  # Keep all caches below this checkout. In particular, do not reuse a build
+  # directory copied from another clone, whose CMAKE_HOME_DIRECTORY is wrong.
+  if [ -f "$BUILD_ROOT/CMakeCache.txt" ]; then
+    CACHED_SOURCE=$(sed -n 's#^CMAKE_HOME_DIRECTORY:INTERNAL=##p' "$BUILD_ROOT/CMakeCache.txt")
+    if [ "$CACHED_SOURCE" != "$ROOT" ]; then
+      BUILD_ROOT="$ROOT/.build-$$"
+    fi
+  fi
   for t in DBoW2 g2o Sophus; do
-    cmake -S "$ROOT/Thirdparty/$t" -B "$ROOT/Thirdparty/$t/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-    cmake --build "$ROOT/Thirdparty/$t/build" -j "$(nproc)"
+    if [ -f "$BUILD_ROOT/$t/CMakeCache.txt" ]; then
+      CACHED_SOURCE=$(sed -n 's#^CMAKE_HOME_DIRECTORY:INTERNAL=##p' "$BUILD_ROOT/$t/CMakeCache.txt")
+      if [ "$CACHED_SOURCE" != "$ROOT/Thirdparty/$t" ]; then
+        BUILD_ROOT="$ROOT/.build-$$"
+        break
+      fi
+    fi
   done
-  cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release
+  if [ -f "$BUILD_ROOT/main/CMakeCache.txt" ]; then
+    CACHED_SOURCE=$(sed -n 's#^CMAKE_HOME_DIRECTORY:INTERNAL=##p' "$BUILD_ROOT/main/CMakeCache.txt")
+    if [ "$CACHED_SOURCE" != "$ROOT" ]; then
+      BUILD_ROOT="$ROOT/.build-$$"
+    fi
+  fi
+  for t in DBoW2 g2o Sophus; do
+    cmake -S "$ROOT/Thirdparty/$t" -B "$BUILD_ROOT/$t" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$BUILD_ROOT/$t" -j "${JOBS:-2}"
+  done
+  cmake -S "$ROOT" -B "$BUILD_ROOT/main" -DCMAKE_BUILD_TYPE=Release \
+    -DORB_SLAM3_WITH_TENSORRT="$TENSORRT"
   # -j2 by default: the CUDA kernels are memory-hungry and -j$(nproc) OOMs an 8 GB Orin.
-  cmake --build "$ROOT/build" -j "${JOBS:-2}"
+  cmake --build "$BUILD_ROOT/main" -j "${JOBS:-2}"
 fi
 [ -x "$BIN" ] || { echo "build finished but $BIN is missing" >&2; exit 1; }
 

@@ -44,10 +44,17 @@ find_package(Pangolin REQUIRED)
 find_package(realsense2)
 find_package(CUDA REQUIRED)
 
-# TensorRT, for the CNN loop detector. The ONNX Runtime dependency that used to
-# sit here is gone: nothing under src/ or include/ references it any more (the
-# CNN path runs on libnvinfer directly), and it named a Thirdparty/onnxruntime
-# directory that is not in the repository, so a fresh clone failed to link.
+option(ORB_SLAM3_WITH_TENSORRT "Enable TensorRT CNN loop detection" ON)
+message(STATUS "TensorRT support: ${ORB_SLAM3_WITH_TENSORRT}")
+if(ORB_SLAM3_WITH_TENSORRT)
+    find_path(TENSORRT_INCLUDE_DIR NvInfer.h)
+    find_library(TENSORRT_LIBRARY nvinfer)
+    if(NOT EXISTS "${TENSORRT_INCLUDE_DIR}/NvInfer.h" OR NOT EXISTS "${TENSORRT_LIBRARY}")
+        message(FATAL_ERROR "TensorRT requires NvInfer.h and libnvinfer. Install the development "
+            "package, set CMAKE_PREFIX_PATH, or use -DORB_SLAM3_WITH_TENSORRT=OFF for DBoW2 only.")
+    endif()
+endif()
+
 message(STATUS "CUDA: ${CUDA_VERSION}")
 
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} --std=c++14 -Wno-deprecated-gpu-targets")
@@ -150,8 +157,13 @@ include/Settings.h)
 
 add_subdirectory(Thirdparty/g2o)
 
+target_compile_definitions(${PROJECT_NAME} PRIVATE ORB_SLAM3_WITH_TENSORRT=$<BOOL:${ORB_SLAM3_WITH_TENSORRT}>)
+if(ORB_SLAM3_WITH_TENSORRT)
+    target_include_directories(${PROJECT_NAME} PRIVATE ${TENSORRT_INCLUDE_DIR})
+    target_link_libraries(${PROJECT_NAME} ${TENSORRT_LIBRARY})
+endif()
+
 target_link_libraries(${PROJECT_NAME}
-/usr/lib/aarch64-linux-gnu/libnvinfer.so
 ${OpenCV_LIBS}
 ${EIGEN3_LIBS}
 ${Pangolin_LIBRARIES}

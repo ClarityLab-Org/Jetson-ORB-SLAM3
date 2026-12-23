@@ -77,6 +77,38 @@ without being told.
 **Do not run `nvpmodel` or `jetson_clocks`.** They destabilise this board, and
 every published number was taken at the stock profile.
 
+## Ubuntu x86-64 with CUDA and DBoW2
+
+For a desktop build, install Ubuntu 22.04 or newer, GCC/G++ 11 or newer,
+CMake, CUDA with cuBLAS, OpenCV 4, Eigen ≥ 3.1, Pangolin, Boost serialization,
+OpenGL, GLEW, Python 3 and NumPy. TensorRT is enabled by default; set
+`TENSORRT=OFF` to use the DBoW2-only loop-closure path. GPU ORB still requires
+CUDA.
+
+Set `CMAKE_PREFIX_PATH` if Eigen or Pangolin are installed outside the system
+prefix. Change `sm_89` to match your GPU. Use one job if memory is tight.
+
+```bash
+set -e
+export CMAKE_PREFIX_PATH="$HOME/local"
+D=$(mktemp -d)
+for t in DBoW2 g2o Sophus; do
+  cmake -S "Thirdparty/$t" -B "$D/$t" -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$D/$t" -j2
+done
+cmake -S . -B "$D/OFF" -DCMAKE_BUILD_TYPE=Release \
+  -DORB_SLAM3_WITH_TENSORRT=OFF -DCUDA_NVCC_FLAGS=-arch=sm_89
+cmake --build "$D/OFF" -j2
+bin=Examples/Stereo-Inertial/stereo_inertial_euroc
+file lib/libORB_SLAM3.so "$bin"
+ldd "$bin" | grep -E 'ORB_SLAM3|DBoW2|g2o|nvinfer|not found'
+cuobjdump --list-elf lib/libORB_SLAM3.so | head
+```
+
+```bash
+TENSORRT=OFF EUROC_DIR="$HOME/datasets" BUILD=1 JOBS=2 ./run_euroc.sh MH01
+```
+
 ## CNN loop closure
 
 Loop closure runs on DBoW2 out of the box. The CNN path additionally needs a
